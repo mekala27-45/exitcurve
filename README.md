@@ -17,7 +17,7 @@ python -m venv .venv
 Start-Process .\out\exitcurve.html
 ```
 
-The offline report lets you change the horizon and inspection threshold. It shows average predicted outcomes, calibration by risk group, monthly errors and the number of assets flagged. Flagging a machine does not imply that inspecting it prevents a failure.
+The offline planner ranks simulated assets for a chosen horizon and inspection budget. Select one to compare its failure and retirement curves with the fleet average. Save the top-ranked list as CSV. The Model evaluation tab shows calibration by risk group and monthly errors. Imported CSVs receive the aggregate evaluation only, with no asset-level records embedded in the report. Flagging a machine does not imply that inspecting it prevents a failure.
 
 ## What I measured
 

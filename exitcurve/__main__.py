@@ -34,7 +34,8 @@ def main():
             truth = tuple(x[d.cohort >= a.cutoff] for x in latent)
         train, test = d.split(a.cutoff)
         m, losses = fit(train, a.seed)
-        result = evaluate(train, test, m.predict(test.x), a.draws, a.seed, truth)
+        curves = m.predict(test.x)
+        result = evaluate(train, test, curves, a.draws, a.seed, truth)
         result.update(losses=losses, seed=a.seed, cutoff=a.cutoff, synthetic=truth is not None)
         payload = json.dumps(result, allow_nan=False, indent=2)
         page = Path(__file__).with_name("report.html").read_text(encoding="utf-8")
@@ -43,7 +44,14 @@ def main():
             d.export(a.out / "observed.csv")
         m.save(a.out / "model.json")
         (a.out / "metrics.json").write_text(payload+"\n", encoding="utf-8")
-        (a.out / "exitcurve.html").write_text(page.replace("__DATA__", payload), encoding="utf-8")
+        # Keep individual records out of imported reports, even if IDs are innocuous.
+        fleet = []
+        if truth is not None:
+            fleet = [dict(id=str(asset), features=features.round(3).tolist(),
+                          risk=curve[:, 1:].round(6).tolist())
+                     for asset, features, curve in zip(test.ids, test.x, curves)]
+        report = json.dumps(dict(result, fleet=fleet), allow_nan=False, separators=(",", ":"))
+        (a.out / "exitcurve.html").write_text(page.replace("__DATA__", report), encoding="utf-8")
         print(json.dumps({k: v for k, v in result.items() if k not in ("losses", "monthly")}, indent=2))
     except (ValueError, OSError, KeyError, TypeError, AttributeError) as e:
         p.error(str(e))
