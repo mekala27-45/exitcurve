@@ -1,0 +1,2131 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Exitcurve | Fleet risk</title>
+<style>*{box-sizing:border-box}body{background:#f3f4ef;color:#162e33;margin:0;font:16px/1.48 system-ui,sans-serif}main,header>div{width:min(1160px,94%);margin:auto}header{color:#f4fffa;background:#152e49;padding:34px 0;margin-bottom:26px}h1{font:600 clamp(34px,6vw,60px)/1.12 Georgia;margin:9px 0 14px;letter-spacing:-1.8px}h2{font-size:22px;margin:25px 0 10px;letter-spacing:-.45px}h3,p{margin:5px 0 12px}header p{max-width:800px;color:#d7eee9}small,.eyebrow,th{font:600 12px/1.55 Consolas,monospace;letter-spacing:.07em;text-transform:uppercase}.eyebrow{color:#a5dfce}article,section,.panel{border:1px solid #d8e1da;border-radius:12px;background:#fff;padding:20px;margin-bottom:15px}button,select,input{font:inherit;color:inherit;background:white;border:1px solid #a8bab5;padding:8px 12px;border-radius:7px;max-width:100%}button,select{cursor:pointer}button:hover,button.active{color:white;background:#19548a}button:disabled{opacity:.5}input[type=range]{accent-color:#19548a;flex:1;min-width:105px}.bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(224px,100%),1fr));gap:12px}.stat{display:block;font-size:clamp(23px,3.5vw,35px);letter-spacing:-.03em;font-variant-numeric:tabular-nums;color:#19548a}table{width:100%;border-collapse:collapse;text-align:left}td,th{border-bottom:1px solid #dce4e0;padding:11px 9px;vertical-align:top}th{background:#edf3ef}td{font-size:14px}td:first-child{font-weight:600}code{font:14px/1.4 Consolas,monospace;overflow-wrap:anywhere}.scroll{overflow:auto}a{color:#056761;text-underline-offset:3px}footer{color:#46625e;padding:25px 0 45px;font-size:14px}small,.muted{color:#516968}b{font-weight:650}.badge{display:inline-block;background:#d9eee6;color:#0e5449;font:600 13px/1.45 Consolas,monospace;padding:4px 8px;border-radius:6px}.warn{background:#fff0d5;color:#844510}.dim{background:#e9edef;color:#485d63}p{max-width:85ch}a:hover{color:#8d3b08}@media(max-width:640px){article,section,.panel{padding:14px}h1{letter-spacing:-1px}td{min-width:100px}td,th{padding:8px 6px}.bar{gap:7px}}@media print{header{background:white;color:black;padding:0}header p,.eyebrow{color:black}section,article,tr{break-inside:avoid}.scroll{overflow:visible}.controls{display:none}td{font-size:10px}a{color:black}}
+.track{display:flex;height:28px;border-radius:6px;overflow:hidden;margin:16px 0}.track span{display:block}.ok{background:#92cabd}.fail{background:#bb541f}.retire{background:#456896}.legend{display:flex;gap:18px;flex-wrap:wrap;font-size:14px}.legend i{display:inline-block;width:11px;height:11px;border-radius:2px;margin-right:6px}svg{width:100%;max-height:345px;display:block}svg text{font:13px system-ui;fill:#475e67}.charts{display:grid;grid-template-columns:1fr 1fr;gap:14px}@media(max-width:880px){.charts{grid-template-columns:1fr}}#callout{background:#e2eee9;padding:12px 16px;border-radius:6px}.controls{padding:10px 0}output{font-weight:bold;color:#1d4663}
+</style>
+<header><div><div class="eyebrow">Exitcurve / competing risks</div><h1>Which assets need inspection?</h1><p id="intro"></p></div></header><main>
+<div class="grid" id="summary"></div>
+<section><h3>Fleet outcomes</h3><div class="bar controls"><label for="month">Follow-up horizon</label><input id="month" type="range" value="12" min="1" max="12"><output id="when" for="month"></output></div>
+<div class="track" id="stack"></div><div class="legend" id="legend"></div><p id="support" class="muted"></p></section>
+<div class="charts"><article><h3>Failure prediction error</h3><p class="muted">Monthly Brier score, adjusted for incomplete follow-up. Lower is better.</p><div id="trend"></div><div class="legend"><span><i style="background:#19548a"></i>Neural model</span><span><i style="background:#b95624"></i>Aalen–Johansen</span></div></article>
+<article><h3>Calibration by risk group</h3><p class="muted">Predicted failure probability on the horizontal axis. Observed weighted rate on the vertical axis.</p><div id="cal"></div><div class="legend"><span><i style="background:#19548a"></i>Risk groups</span><span>Diagonal = perfect calibration</span></div></article></div>
+<section><h3>Inspection capacity</h3><div class="bar controls"><label for="threshold">Flag risk at or above</label><input id="threshold" type="range" min="0" max="100" step="5" value="40"><output id="pct" for="threshold"></output></div>
+<div class="grid" id="review"></div><p class="muted">Flagged assets are counted directly. Event counts use inverse probability weights, so they can be fractional. No intervention effect is assumed.</p></section>
+<section><h3>How much does incomplete follow-up matter?</h3><p id="callout"></p><p id="oracle"></p>
+<details><summary>Monthly results</summary><div class="scroll"><table><thead><tr><th>Month</th><th>Known outcomes</th><th>Model</th><th>Baseline</th><th>Difference</th></tr></thead><tbody id="rows"></tbody></table></div></details></section>
+<footer>Estimates assume independent censoring. The baseline is the training population’s cumulative incidence. The 95% paired bootstrap interval resamples test assets with the fitted model held fixed. It excludes training uncertainty and dependence across assets.</footer></main>
+<script>
+const d={
+  "training": 4200,
+  "held_out": 1800,
+  "draws": 500,
+  "brier": 0.10729814486611666,
+  "baseline": 0.13400755858109895,
+  "difference": -0.026709413714982266,
+  "ci": [
+    -0.032022865989547934,
+    -0.02178493593831691
+  ],
+  "monthly": [
+    {
+      "month": 1,
+      "brier": 0.031173028847010908,
+      "baseline": 0.0337877551020398,
+      "mean": [
+        0.9532087963809287,
+        0.03100232323631203,
+        0.015788880382759066
+      ],
+      "calibration": [
+        {
+          "n": 180,
+          "predicted": 0.006960236920220408,
+          "observed": 0.0
+        },
+        {
+          "n": 180,
+          "predicted": 0.007885148421690882,
+          "observed": 0.022222222222222223
+        },
+        {
+          "n": 180,
+          "predicted": 0.009146516234879616,
+          "observed": 0.005555555555555556
+        },
+        {
+          "n": 180,
+          "predicted": 0.011467811862961844,
+          "observed": 0.016666666666666666
+        },
+        {
+          "n": 180,
+          "predicted": 0.015080474094190215,
+          "observed": 0.022222222222222223
+        },
+        {
+          "n": 180,
+          "predicted": 0.020284614772992513,
+          "observed": 0.011111111111111112
+        },
+        {
+          "n": 180,
+          "predicted": 0.027231694984874436,
+          "observed": 0.011111111111111112
+        },
+        {
+          "n": 180,
+          "predicted": 0.03601025944277732,
+          "observed": 0.03888888888888889
+        },
+        {
+          "n": 180,
+          "predicted": 0.049135701364757596,
+          "observed": 0.05555555555555555
+        },
+        {
+          "n": 180,
+          "predicted": 0.1268207742637757,
+          "observed": 0.16666666666666666
+        }
+      ],
+      "known": 1800,
+      "review": [
+        {
+          "flagged": 1800,
+          "hits": 63.0,
+          "missed": 0.0
+        },
+        {
+          "flagged": 250,
+          "hits": 34.0,
+          "missed": 29.0
+        },
+        {
+          "flagged": 101,
+          "hits": 21.0,
+          "missed": 42.0
+        },
+        {
+          "flagged": 53,
+          "hits": 16.0,
+          "missed": 47.0
+        },
+        {
+          "flagged": 27,
+          "hits": 7.0,
+          "missed": 56.0
+        },
+        {
+          "flagged": 3,
+          "hits": 2.0,
+          "missed": 61.0
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 63.0
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 63.0
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 63.0
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 63.0
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 63.0
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 63.0
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 63.0
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 63.0
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 63.0
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 63.0
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 63.0
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 63.0
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 63.0
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 63.0
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 63.0
+        }
+      ]
+    },
+    {
+      "month": 2,
+      "brier": 0.049289628848265404,
+      "baseline": 0.054435779272692324,
+      "mean": [
+        0.9090237162846166,
+        0.05996827013009072,
+        0.0310080135852937
+      ],
+      "calibration": [
+        {
+          "n": 180,
+          "predicted": 0.013979467251120833,
+          "observed": 0.005781928097401171
+        },
+        {
+          "n": 180,
+          "predicted": 0.01582611010114903,
+          "observed": 0.022708603093716497
+        },
+        {
+          "n": 180,
+          "predicted": 0.018377056750651783,
+          "observed": 0.005605600789114618
+        },
+        {
+          "n": 180,
+          "predicted": 0.023071426080524777,
+          "observed": 0.016634935744883384
+        },
+        {
+          "n": 180,
+          "predicted": 0.0303589192485873,
+          "observed": 0.03920619229191463
+        },
+        {
+          "n": 180,
+          "predicted": 0.04074986428820196,
+          "observed": 0.022876420794755454
+        },
+        {
+          "n": 180,
+          "predicted": 0.05437144673981709,
+          "observed": 0.03420058252624243
+        },
+        {
+          "n": 180,
+          "predicted": 0.0711656326013809,
+          "observed": 0.07931413154737289
+        },
+        {
+          "n": 180,
+          "predicted": 0.09625290647892538,
+          "observed": 0.10344470951638925
+        },
+        {
+          "n": 180,
+          "predicted": 0.2355298717605487,
+          "observed": 0.24550815520313066
+        }
+      ],
+      "known": 1719,
+      "review": [
+        {
+          "flagged": 1800,
+          "hits": 103.93684855916615,
+          "missed": 0.0
+        },
+        {
+          "flagged": 675,
+          "hits": 82.58920907418761,
+          "missed": 21.347639484978536
+        },
+        {
+          "flagged": 242,
+          "hits": 51.84426732066217,
+          "missed": 52.09258123850398
+        },
+        {
+          "flagged": 145,
+          "hits": 38.54629061925199,
+          "missed": 65.39055793991415
+        },
+        {
+          "flagged": 94,
+          "hits": 24.19865113427345,
+          "missed": 79.73819742489269
+        },
+        {
+          "flagged": 68,
+          "hits": 20.14898835070509,
+          "missed": 83.78786020846105
+        },
+        {
+          "flagged": 45,
+          "hits": 16.099325567136724,
+          "missed": 87.83752299202942
+        },
+        {
+          "flagged": 29,
+          "hits": 10.049662783568362,
+          "missed": 93.88718577559779
+        },
+        {
+          "flagged": 12,
+          "hits": 6.049662783568363,
+          "missed": 97.8871857755978
+        },
+        {
+          "flagged": 3,
+          "hits": 2.0,
+          "missed": 101.93684855916615
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 103.93684855916615
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 103.93684855916615
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 103.93684855916615
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 103.93684855916615
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 103.93684855916615
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 103.93684855916615
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 103.93684855916615
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 103.93684855916615
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 103.93684855916615
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 103.93684855916615
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 103.93684855916615
+        }
+      ]
+    },
+    {
+      "month": 3,
+      "brier": 0.06853173817192891,
+      "baseline": 0.07822515903626126,
+      "mean": [
+        0.8672198585023588,
+        0.08711075366654208,
+        0.045669387831099154
+      ],
+      "calibration": [
+        {
+          "n": 180,
+          "predicted": 0.02107145686972262,
+          "observed": 0.02983118725051938
+        },
+        {
+          "n": 180,
+          "predicted": 0.023839258575454544,
+          "observed": 0.04217110015315751
+        },
+        {
+          "n": 180,
+          "predicted": 0.027715406562771817,
+          "observed": 0.018489631993476047
+        },
+        {
+          "n": 180,
+          "predicted": 0.03484174893950439,
+          "observed": 0.03487085887500485
+        },
+        {
+          "n": 180,
+          "predicted": 0.0458651246285127,
+          "observed": 0.05049089032799141
+        },
+        {
+          "n": 180,
+          "predicted": 0.06138753416940295,
+          "observed": 0.0474363048865361
+        },
+        {
+          "n": 180,
+          "predicted": 0.08134809145264159,
+          "observed": 0.04022483809012906
+        },
+        {
+          "n": 180,
+          "predicted": 0.10530235972457594,
+          "observed": 0.10912262082096344
+        },
+        {
+          "n": 180,
+          "predicted": 0.14127476734336458,
+          "observed": 0.12623822749546298
+        },
+        {
+          "n": 180,
+          "predicted": 0.3284617883994685,
+          "observed": 0.3472460443388041
+        }
+      ],
+      "known": 1634,
+      "review": [
+        {
+          "flagged": 1800,
+          "hits": 153.8789969128976,
+          "missed": 0.0
+        },
+        {
+          "flagged": 933,
+          "hits": 123.25261403199059,
+          "missed": 30.62638288090697
+        },
+        {
+          "flagged": 490,
+          "hits": 101.08653313064102,
+          "missed": 52.79246378225654
+        },
+        {
+          "flagged": 235,
+          "hits": 73.1009404355018,
+          "missed": 80.77805647739578
+        },
+        {
+          "flagged": 162,
+          "hits": 59.353161706369306,
+          "missed": 94.52583520652826
+        },
+        {
+          "flagged": 119,
+          "hits": 52.094347836692414,
+          "missed": 101.78464907620516
+        },
+        {
+          "flagged": 90,
+          "hits": 38.626382880906974,
+          "missed": 115.2526140319906
+        },
+        {
+          "flagged": 67,
+          "hits": 29.027592502479564,
+          "missed": 124.85140441041801
+        },
+        {
+          "flagged": 51,
+          "hits": 24.75827868096758,
+          "missed": 129.12071823193
+        },
+        {
+          "flagged": 35,
+          "hits": 17.4889648594556,
+          "missed": 136.39003205344198
+        },
+        {
+          "flagged": 21,
+          "hits": 10.4889648594556,
+          "missed": 143.39003205344198
+        },
+        {
+          "flagged": 6,
+          "hits": 5.109825518971809,
+          "missed": 148.76917139392577
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 153.8789969128976
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 153.8789969128976
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 153.8789969128976
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 153.8789969128976
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 153.8789969128976
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 153.8789969128976
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 153.8789969128976
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 153.8789969128976
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 153.8789969128976
+        }
+      ]
+    },
+    {
+      "month": 4,
+      "brier": 0.08194829117744382,
+      "baseline": 0.09705603192286325,
+      "mean": [
+        0.8276030308779503,
+        0.11261540027575298,
+        0.05978156884629723
+      ],
+      "calibration": [
+        {
+          "n": 180,
+          "predicted": 0.02825098151292766,
+          "observed": 0.036275836145519984
+        },
+        {
+          "n": 180,
+          "predicted": 0.031943545196336756,
+          "observed": 0.05670308920895538
+        },
+        {
+          "n": 180,
+          "predicted": 0.037181119586540134,
+          "observed": 0.02530288410985772
+        },
+        {
+          "n": 180,
+          "predicted": 0.04681536515220045,
+          "observed": 0.054013595054173996
+        },
+        {
+          "n": 180,
+          "predicted": 0.061623763637550906,
+          "observed": 0.05848906210514036
+        },
+        {
+          "n": 180,
+          "predicted": 0.08218506260820783,
+          "observed": 0.05966717623437496
+        },
+        {
+          "n": 180,
+          "predicted": 0.10804043167473404,
+          "observed": 0.0398030692813651
+        },
+        {
+          "n": 180,
+          "predicted": 0.13824067753330843,
+          "observed": 0.15694387698094003
+        },
+        {
+          "n": 180,
+          "predicted": 0.18419288053135918,
+          "observed": 0.14633944322624254
+        },
+        {
+          "n": 180,
+          "predicted": 0.40768017532436407,
+          "observed": 0.441301882940664
+        }
+      ],
+      "known": 1567,
+      "review": [
+        {
+          "flagged": 1800,
+          "hits": 195.8112072084178,
+          "missed": 0.0
+        },
+        {
+          "flagged": 1130,
+          "hits": 167.56476200023948,
+          "missed": 28.246445208178308
+        },
+        {
+          "flagged": 675,
+          "hits": 142.83887218874665,
+          "missed": 52.97233501967118
+        },
+        {
+          "flagged": 380,
+          "hits": 111.85407782585227,
+          "missed": 83.95712938256553
+        },
+        {
+          "flagged": 224,
+          "hits": 90.57269472530191,
+          "missed": 105.23851248311591
+        },
+        {
+          "flagged": 176,
+          "hits": 82.14389260124975,
+          "missed": 113.66731460716807
+        },
+        {
+          "flagged": 131,
+          "hits": 67.0062932163492,
+          "missed": 128.8049139920686
+        },
+        {
+          "flagged": 100,
+          "hits": 53.43370737664721,
+          "missed": 142.37749983177062
+        },
+        {
+          "flagged": 81,
+          "hits": 43.72500079752341,
+          "missed": 152.08620641089442
+        },
+        {
+          "flagged": 61,
+          "hits": 33.79664318045599,
+          "missed": 162.01456402796182
+        },
+        {
+          "flagged": 49,
+          "hits": 28.3075876392758,
+          "missed": 167.50361956914202
+        },
+        {
+          "flagged": 35,
+          "hits": 19.818532098095613,
+          "missed": 175.99267511032218
+        },
+        {
+          "flagged": 21,
+          "hits": 11.653748478775608,
+          "missed": 184.15745872964223
+        },
+        {
+          "flagged": 7,
+          "hits": 6.109825518971809,
+          "missed": 189.701381689446
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 195.8112072084178
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 195.8112072084178
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 195.8112072084178
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 195.8112072084178
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 195.8112072084178
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 195.8112072084178
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 195.8112072084178
+        }
+      ]
+    },
+    {
+      "month": 5,
+      "brier": 0.09995163577042224,
+      "baseline": 0.12137475490331284,
+      "mean": [
+        0.7900045687792467,
+        0.13664431044383893,
+        0.073351120776915
+      ],
+      "calibration": [
+        {
+          "n": 180,
+          "predicted": 0.035532793596000214,
+          "observed": 0.03629104803577101
+        },
+        {
+          "n": 180,
+          "predicted": 0.0401587421563095,
+          "observed": 0.058409407581304
+        },
+        {
+          "n": 180,
+          "predicted": 0.04680770678241415,
+          "observed": 0.038696094818145184
+        },
+        {
+          "n": 180,
+          "predicted": 0.05901747165192263,
+          "observed": 0.08461652486645944
+        },
+        {
+          "n": 180,
+          "predicted": 0.07765328803356344,
+          "observed": 0.08971144547937648
+        },
+        {
+          "n": 180,
+          "predicted": 0.1031074368775127,
+          "observed": 0.10533934110285662
+        },
+        {
+          "n": 180,
+          "predicted": 0.1343294767411819,
+          "observed": 0.04674208977274414
+        },
+        {
+          "n": 180,
+          "predicted": 0.16982527365209907,
+          "observed": 0.2032799767700284
+        },
+        {
+          "n": 180,
+          "predicted": 0.22496290801345167,
+          "observed": 0.18826700550266887
+        },
+        {
+          "n": 180,
+          "predicted": 0.47504800693393434,
+          "observed": 0.5443777780568074
+        }
+      ],
+      "known": 1481,
+      "review": [
+        {
+          "flagged": 1800,
+          "hits": 254.44057146603853,
+          "missed": 0.0
+        },
+        {
+          "flagged": 1296,
+          "hits": 233.49591125236685,
+          "missed": 20.94466021367171
+        },
+        {
+          "flagged": 826,
+          "hits": 196.44467697080864,
+          "missed": 57.99589449522986
+        },
+        {
+          "flagged": 548,
+          "hits": 173.50819021722677,
+          "missed": 80.93238124881177
+        },
+        {
+          "flagged": 318,
+          "hits": 127.7142004781422,
+          "missed": 126.72637098789635
+        },
+        {
+          "flagged": 220,
+          "hits": 110.5316272385345,
+          "missed": 143.90894422750404
+        },
+        {
+          "flagged": 176,
+          "hits": 100.8553918324053,
+          "missed": 153.58517963363326
+        },
+        {
+          "flagged": 136,
+          "hits": 81.7280593191966,
+          "missed": 172.71251214684196
+        },
+        {
+          "flagged": 105,
+          "hits": 67.8200952178807,
+          "missed": 186.62047624815781
+        },
+        {
+          "flagged": 90,
+          "hits": 57.84146842932629,
+          "missed": 196.59910303671225
+        },
+        {
+          "flagged": 71,
+          "hits": 46.80267890536842,
+          "missed": 207.63789256067014
+        },
+        {
+          "flagged": 55,
+          "hits": 36.57192990587576,
+          "missed": 217.86864156016279
+        },
+        {
+          "flagged": 41,
+          "hits": 25.775278347215096,
+          "missed": 228.66529311882346
+        },
+        {
+          "flagged": 29,
+          "hits": 19.31339866224969,
+          "missed": 235.12717280378885
+        },
+        {
+          "flagged": 15,
+          "hits": 11.791356241880834,
+          "missed": 242.6492152241577
+        },
+        {
+          "flagged": 3,
+          "hits": 3.1098255189718094,
+          "missed": 251.33074594706673
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 254.44057146603853
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 254.44057146603853
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 254.44057146603853
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 254.44057146603853
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 254.44057146603853
+        }
+      ]
+    },
+    {
+      "month": 6,
+      "brier": 0.11325296117918504,
+      "baseline": 0.13993008563581705,
+      "mean": [
+        0.7542766305240869,
+        0.15933946701980647,
+        0.08638390245610575
+      ],
+      "calibration": [
+        {
+          "n": 180,
+          "predicted": 0.04293409053830397,
+          "observed": 0.036206072634773365
+        },
+        {
+          "n": 180,
+          "predicted": 0.048506771314849886,
+          "observed": 0.06654660866148757
+        },
+        {
+          "n": 180,
+          "predicted": 0.0566142289429072,
+          "observed": 0.047327486757435006
+        },
+        {
+          "n": 180,
+          "predicted": 0.07149180341853893,
+          "observed": 0.11196434966456327
+        },
+        {
+          "n": 180,
+          "predicted": 0.09396330216737915,
+          "observed": 0.09616799222886453
+        },
+        {
+          "n": 180,
+          "predicted": 0.12410338648559177,
+          "observed": 0.12255082405003592
+        },
+        {
+          "n": 180,
+          "predicted": 0.16011655875118022,
+          "observed": 0.0875668454059668
+        },
+        {
+          "n": 180,
+          "predicted": 0.19995546697182856,
+          "observed": 0.23955516882080485
+        },
+        {
+          "n": 180,
+          "predicted": 0.26355946983195794,
+          "observed": 0.23272482234123457
+        },
+        {
+          "n": 180,
+          "predicted": 0.5321495917755301,
+          "observed": 0.6148581916956136
+        }
+      ],
+      "known": 1429,
+      "review": [
+        {
+          "flagged": 1800,
+          "hits": 302.79749431088544,
+          "missed": 0.0
+        },
+        {
+          "flagged": 1486,
+          "hits": 287.28758369485473,
+          "missed": 15.509910616030778
+        },
+        {
+          "flagged": 941,
+          "hits": 241.22990262994725,
+          "missed": 61.567591680938165
+        },
+        {
+          "flagged": 673,
+          "hits": 214.2424110285177,
+          "missed": 88.55508328236772
+        },
+        {
+          "flagged": 454,
+          "hits": 179.57460233607245,
+          "missed": 123.222891974813
+        },
+        {
+          "flagged": 276,
+          "hits": 139.74730534108696,
+          "missed": 163.05018896979846
+        },
+        {
+          "flagged": 211,
+          "hits": 125.16529078302459,
+          "missed": 177.6322035278609
+        },
+        {
+          "flagged": 176,
+          "hits": 115.23177429979222,
+          "missed": 187.56572001109322
+        },
+        {
+          "flagged": 138,
+          "hits": 94.73798734731749,
+          "missed": 208.05950696356794
+        },
+        {
+          "flagged": 110,
+          "hits": 79.01836502614982,
+          "missed": 223.7791292847356
+        },
+        {
+          "flagged": 96,
+          "hits": 67.70045965454415,
+          "missed": 235.09703465634126
+        },
+        {
+          "flagged": 76,
+          "hits": 52.773173270951396,
+          "missed": 250.02432103993402
+        },
+        {
+          "flagged": 57,
+          "hits": 40.492761487890384,
+          "missed": 262.30473282299516
+        },
+        {
+          "flagged": 46,
+          "hits": 32.663775206849984,
+          "missed": 270.1337191040355
+        },
+        {
+          "flagged": 30,
+          "hits": 19.31339866224969,
+          "missed": 283.4840956486358
+        },
+        {
+          "flagged": 17,
+          "hits": 11.791356241880834,
+          "missed": 291.00613806900463
+        },
+        {
+          "flagged": 3,
+          "hits": 3.1098255189718094,
+          "missed": 299.68766879191367
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 302.79749431088544
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 302.79749431088544
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 302.79749431088544
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 302.79749431088544
+        }
+      ]
+    },
+    {
+      "month": 7,
+      "brier": 0.12156101678621607,
+      "baseline": 0.153513030837736,
+      "mean": [
+        0.7202880545591182,
+        0.18082576048513924,
+        0.09888618495574224
+      ],
+      "calibration": [
+        {
+          "n": 180,
+          "predicted": 0.0504649218861812,
+          "observed": 0.04358991722058147
+        },
+        {
+          "n": 180,
+          "predicted": 0.057014146695491895,
+          "observed": 0.07582530348552005
+        },
+        {
+          "n": 180,
+          "predicted": 0.0666356185169731,
+          "observed": 0.06303824872194701
+        },
+        {
+          "n": 180,
+          "predicted": 0.08426627763734358,
+          "observed": 0.11707294141921956
+        },
+        {
+          "n": 180,
+          "predicted": 0.11056450591978828,
+          "observed": 0.11272834293051653
+        },
+        {
+          "n": 180,
+          "predicted": 0.14509308857992823,
+          "observed": 0.13794993753346133
+        },
+        {
+          "n": 180,
+          "predicted": 0.1852211007578601,
+          "observed": 0.10221003652476231
+        },
+        {
+          "n": 180,
+          "predicted": 0.22860311430056995,
+          "observed": 0.2604437156406232
+        },
+        {
+          "n": 180,
+          "predicted": 0.29994622452889835,
+          "observed": 0.28259696934023826
+        },
+        {
+          "n": 180,
+          "predicted": 0.5804486060283589,
+          "observed": 0.6761671072088379
+        }
+      ],
+      "known": 1390,
+      "review": [
+        {
+          "flagged": 1800,
+          "hits": 340.82771989042624,
+          "missed": 0.0
+        },
+        {
+          "flagged": 1747,
+          "hits": 337.5584060689143,
+          "missed": 3.2693138215119815
+        },
+        {
+          "flagged": 1058,
+          "hits": 283.58525105051547,
+          "missed": 57.2424688399108
+        },
+        {
+          "flagged": 788,
+          "hits": 254.04513484307537,
+          "missed": 86.78258504735088
+        },
+        {
+          "flagged": 567,
+          "hits": 228.70572591450372,
+          "missed": 112.12199397592252
+        },
+        {
+          "flagged": 366,
+          "hits": 175.6227214461049,
+          "missed": 165.20499844432135
+        },
+        {
+          "flagged": 256,
+          "hits": 148.86309659913985,
+          "missed": 191.9646232912864
+        },
+        {
+          "flagged": 206,
+          "hits": 136.03106952003623,
+          "missed": 204.79665037039
+        },
+        {
+          "flagged": 173,
+          "hits": 123.38110835255095,
+          "missed": 217.4466115378753
+        },
+        {
+          "flagged": 140,
+          "hits": 103.99714691904802,
+          "missed": 236.8305729713782
+        },
+        {
+          "flagged": 110,
+          "hits": 86.55219565967893,
+          "missed": 254.27552423074732
+        },
+        {
+          "flagged": 97,
+          "hits": 75.73900464725347,
+          "missed": 265.0887152431727
+        },
+        {
+          "flagged": 79,
+          "hits": 59.31588815842903,
+          "missed": 281.51183173199723
+        },
+        {
+          "flagged": 57,
+          "hits": 43.2092061721433,
+          "missed": 297.61851371828294
+        },
+        {
+          "flagged": 46,
+          "hits": 35.3802198911029,
+          "missed": 305.4474999993234
+        },
+        {
+          "flagged": 29,
+          "hits": 22.029843346502606,
+          "missed": 318.7978765439237
+        },
+        {
+          "flagged": 15,
+          "hits": 13.14957858400729,
+          "missed": 327.678141306419
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 340.82771989042624
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 340.82771989042624
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 340.82771989042624
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 340.82771989042624
+        }
+      ]
+    },
+    {
+      "month": 8,
+      "brier": 0.13115195335264174,
+      "baseline": 0.16775841907408265,
+      "mean": [
+        0.6879208394905866,
+        0.2012136134589822,
+        0.1108655470504323
+      ],
+      "calibration": [
+        {
+          "n": 180,
+          "predicted": 0.058140856726936266,
+          "observed": 0.04357381769154035
+        },
+        {
+          "n": 180,
+          "predicted": 0.065710410720697,
+          "observed": 0.08901380229714909
+        },
+        {
+          "n": 180,
+          "predicted": 0.07690643155115563,
+          "observed": 0.06415534340279243
+        },
+        {
+          "n": 180,
+          "predicted": 0.09735881861262516,
+          "observed": 0.14965328494458657
+        },
+        {
+          "n": 180,
+          "predicted": 0.12746185423441042,
+          "observed": 0.11177773184481439
+        },
+        {
+          "n": 180,
+          "predicted": 0.16599463785269492,
+          "observed": 0.15251688503802635
+        },
+        {
+          "n": 180,
+          "predicted": 0.2095193064006643,
+          "observed": 0.14291098126691876
+        },
+        {
+          "n": 180,
+          "predicted": 0.2556736917676326,
+          "observed": 0.29289293838660163
+        },
+        {
+          "n": 180,
+          "predicted": 0.33415359004154993,
+          "observed": 0.34892312733927633
+        },
+        {
+          "n": 180,
+          "predicted": 0.6212165366814564,
+          "observed": 0.7168216116855372
+        }
+      ],
+      "known": 1345,
+      "review": [
+        {
+          "flagged": 1800,
+          "hits": 383.61172366740965,
+          "missed": 0.0
+        },
+        {
+          "flagged": 1793,
+          "hits": 383.6117236674096,
+          "missed": 0.0
+        },
+        {
+          "flagged": 1150,
+          "hits": 331.5833912357524,
+          "missed": 52.028332431657304
+        },
+        {
+          "flagged": 875,
+          "hits": 297.66042359770347,
+          "missed": 85.95130006970626
+        },
+        {
+          "flagged": 666,
+          "hits": 268.57905309527894,
+          "missed": 115.03267057213077
+        },
+        {
+          "flagged": 473,
+          "hits": 229.38433558146735,
+          "missed": 154.22738808594227
+        },
+        {
+          "flagged": 315,
+          "hits": 181.99469392225453,
+          "missed": 201.6170297451551
+        },
+        {
+          "flagged": 236,
+          "hits": 156.89648730740927,
+          "missed": 226.71523636000038
+        },
+        {
+          "flagged": 196,
+          "hits": 141.74468991315368,
+          "missed": 241.86703375425594
+        },
+        {
+          "flagged": 165,
+          "hits": 128.7731254886276,
+          "missed": 254.838598178782
+        },
+        {
+          "flagged": 136,
+          "hits": 109.96303059589192,
+          "missed": 273.64869307151776
+        },
+        {
+          "flagged": 106,
+          "hits": 85.35479979457614,
+          "missed": 298.2569238728335
+        },
+        {
+          "flagged": 95,
+          "hits": 78.59127156571901,
+          "missed": 305.0204521016906
+        },
+        {
+          "flagged": 77,
+          "hits": 59.74202161766182,
+          "missed": 323.8697020497479
+        },
+        {
+          "flagged": 57,
+          "hits": 44.63533963137608,
+          "missed": 338.9763840360336
+        },
+        {
+          "flagged": 45,
+          "hits": 34.270394372131086,
+          "missed": 349.34132929527857
+        },
+        {
+          "flagged": 23,
+          "hits": 17.617626445105557,
+          "missed": 365.99409722230405
+        },
+        {
+          "flagged": 7,
+          "hits": 7.467084320020656,
+          "missed": 376.144639347389
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 383.61172366740965
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 383.61172366740965
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 383.61172366740965
+        }
+      ]
+    },
+    {
+      "month": 9,
+      "brier": 0.1349768158124879,
+      "baseline": 0.17427599060953503,
+      "mean": [
+        0.657067277565815,
+        0.2206012017479072,
+        0.12233152068627857
+      ],
+      "calibration": [
+        {
+          "n": 180,
+          "predicted": 0.06598055954969011,
+          "observed": 0.067294222564011
+        },
+        {
+          "n": 180,
+          "predicted": 0.07461480815289896,
+          "observed": 0.10104285394214257
+        },
+        {
+          "n": 180,
+          "predicted": 0.08747514664517998,
+          "observed": 0.06338357557119456
+        },
+        {
+          "n": 180,
+          "predicted": 0.11078768128600297,
+          "observed": 0.14737876210205528
+        },
+        {
+          "n": 180,
+          "predicted": 0.14463868347095613,
+          "observed": 0.12217895310428616
+        },
+        {
+          "n": 180,
+          "predicted": 0.1866976509163409,
+          "observed": 0.15968352855379753
+        },
+        {
+          "n": 180,
+          "predicted": 0.23287389754945767,
+          "observed": 0.1636799048089608
+        },
+        {
+          "n": 180,
+          "predicted": 0.28119001284858364,
+          "observed": 0.28935473606856416
+        },
+        {
+          "n": 180,
+          "predicted": 0.3661864037438934,
+          "observed": 0.35716671840412556
+        },
+        {
+          "n": 180,
+          "predicted": 0.6555671733160685,
+          "observed": 0.7593309735829725
+        }
+      ],
+      "known": 1302,
+      "review": [
+        {
+          "flagged": 1800,
+          "hits": 404.63750856883917,
+          "missed": 0.0
+        },
+        {
+          "flagged": 1799,
+          "hits": 404.6375085688391,
+          "missed": 0.0
+        },
+        {
+          "flagged": 1240,
+          "hits": 360.73719352525615,
+          "missed": 43.900315043582964
+        },
+        {
+          "flagged": 959,
+          "hits": 319.85457318637793,
+          "missed": 84.78293538246126
+        },
+        {
+          "flagged": 766,
+          "hits": 293.6504493742256,
+          "missed": 110.98705919461355
+        },
+        {
+          "flagged": 566,
+          "hits": 260.789320430866,
+          "missed": 143.8481881379732
+        },
+        {
+          "flagged": 387,
+          "hits": 208.2734848121179,
+          "missed": 196.3640237567212
+        },
+        {
+          "flagged": 276,
+          "hits": 175.46604297187636,
+          "missed": 229.17146559696275
+        },
+        {
+          "flagged": 221,
+          "hits": 156.9050522178558,
+          "missed": 247.73245635098328
+        },
+        {
+          "flagged": 190,
+          "hits": 146.25021524917432,
+          "missed": 258.3872933196648
+        },
+        {
+          "flagged": 159,
+          "hits": 129.69709782568486,
+          "missed": 274.94041074315425
+        },
+        {
+          "flagged": 124,
+          "hits": 106.08112374531395,
+          "missed": 298.55638482352515
+        },
+        {
+          "flagged": 104,
+          "hits": 87.81066234702837,
+          "missed": 316.8268462218107
+        },
+        {
+          "flagged": 94,
+          "hits": 81.84936361966258,
+          "missed": 322.7881449491765
+        },
+        {
+          "flagged": 71,
+          "hits": 57.809609452812346,
+          "missed": 346.82789911602674
+        },
+        {
+          "flagged": 52,
+          "hits": 43.281764387674286,
+          "missed": 361.3557441811648
+        },
+        {
+          "flagged": 35,
+          "hits": 23.27727662857964,
+          "missed": 381.3602319402595
+        },
+        {
+          "flagged": 13,
+          "hits": 13.14957858400729,
+          "missed": 391.48792998483185
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 404.63750856883917
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 404.63750856883917
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 404.63750856883917
+        }
+      ]
+    },
+    {
+      "month": 10,
+      "brier": 0.14594235696750157,
+      "baseline": 0.18724728441495897,
+      "mean": [
+        0.627627738750985,
+        0.23907628447840662,
+        0.13329597677061036
+      ],
+      "calibration": [
+        {
+          "n": 180,
+          "predicted": 0.07400995167208885,
+          "observed": 0.09399525023567469
+        },
+        {
+          "n": 180,
+          "predicted": 0.08375134743251,
+          "observed": 0.09994966302900805
+        },
+        {
+          "n": 180,
+          "predicted": 0.09836012399190677,
+          "observed": 0.09035714732704504
+        },
+        {
+          "n": 180,
+          "predicted": 0.12458433821511186,
+          "observed": 0.1561336676606306
+        },
+        {
+          "n": 180,
+          "predicted": 0.16205505985693897,
+          "observed": 0.1302418319736903
+        },
+        {
+          "n": 180,
+          "predicted": 0.20708651756768576,
+          "observed": 0.20858734013121355
+        },
+        {
+          "n": 180,
+          "predicted": 0.25523717225673115,
+          "observed": 0.2181305539298832
+        },
+        {
+          "n": 180,
+          "predicted": 0.30514958340398973,
+          "observed": 0.28859783518505816
+        },
+        {
+          "n": 180,
+          "predicted": 0.3959541510758102,
+          "observed": 0.399567853798046
+        },
+        {
+          "n": 180,
+          "predicted": 0.6845745993112894,
+          "observed": 0.7867564975636666
+        }
+      ],
+      "known": 1260,
+      "review": [
+        {
+          "flagged": 1800,
+          "hits": 449.0693559077089,
+          "missed": 0.0
+        },
+        {
+          "flagged": 1800,
+          "hits": 449.0693559077089,
+          "missed": 0.0
+        },
+        {
+          "flagged": 1333,
+          "hits": 407.23316553833826,
+          "missed": 41.83619036937067
+        },
+        {
+          "flagged": 1044,
+          "hits": 363.79749856194104,
+          "missed": 85.2718573457679
+        },
+        {
+          "flagged": 832,
+          "hits": 328.0481786576504,
+          "missed": 121.02117725005849
+        },
+        {
+          "flagged": 649,
+          "hits": 297.36441088051475,
+          "missed": 151.7049450271942
+        },
+        {
+          "flagged": 462,
+          "hits": 252.78929972481882,
+          "missed": 196.28005618289006
+        },
+        {
+          "flagged": 329,
+          "hits": 205.16860598078537,
+          "missed": 243.90074992692354
+        },
+        {
+          "flagged": 256,
+          "hits": 179.0355606303176,
+          "missed": 270.0337952773913
+        },
+        {
+          "flagged": 209,
+          "hits": 162.43142554553057,
+          "missed": 286.63793036217834
+        },
+        {
+          "flagged": 181,
+          "hits": 144.56124831703883,
+          "missed": 304.5081075906701
+        },
+        {
+          "flagged": 145,
+          "hits": 127.67150129088107,
+          "missed": 321.39785461682783
+        },
+        {
+          "flagged": 114,
+          "hits": 103.81150543178602,
+          "missed": 345.2578504759229
+        },
+        {
+          "flagged": 100,
+          "hits": 89.16429583443295,
+          "missed": 359.905060073276
+        },
+        {
+          "flagged": 87,
+          "hits": 78.19872387994096,
+          "missed": 370.870632027768
+        },
+        {
+          "flagged": 60,
+          "hits": 54.136998491931166,
+          "missed": 394.9323574157778
+        },
+        {
+          "flagged": 45,
+          "hits": 36.41925057688199,
+          "missed": 412.650105330827
+        },
+        {
+          "flagged": 19,
+          "hits": 15.2594041029791,
+          "missed": 433.80995180472985
+        },
+        {
+          "flagged": 2,
+          "hits": 2.1098255189718094,
+          "missed": 446.9595303887371
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 449.0693559077089
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 449.0693559077089
+        }
+      ]
+    },
+    {
+      "month": 11,
+      "brier": 0.15248535147830894,
+      "baseline": 0.19623809634556882,
+      "mean": [
+        0.5995090701961874,
+        0.2567176696350301,
+        0.14377326016878225
+      ],
+      "calibration": [
+        {
+          "n": 180,
+          "predicted": 0.08224107594890992,
+          "observed": 0.09103749270807446
+        },
+        {
+          "n": 180,
+          "predicted": 0.09315837485370133,
+          "observed": 0.12741766088438364
+        },
+        {
+          "n": 180,
+          "predicted": 0.10959164251235845,
+          "observed": 0.09386073587139866
+        },
+        {
+          "n": 180,
+          "predicted": 0.1387588450768452,
+          "observed": 0.16940295543368342
+        },
+        {
+          "n": 180,
+          "predicted": 0.17967648542940173,
+          "observed": 0.14602539973748796
+        },
+        {
+          "n": 180,
+          "predicted": 0.2270053243376154,
+          "observed": 0.25297322816078294
+        },
+        {
+          "n": 180,
+          "predicted": 0.2763808915487746,
+          "observed": 0.24183414508840403
+        },
+        {
+          "n": 180,
+          "predicted": 0.32769217607844114,
+          "observed": 0.29397222566025333
+        },
+        {
+          "n": 180,
+          "predicted": 0.42372244294099976,
+          "observed": 0.41725456223472096
+        },
+        {
+          "n": 180,
+          "predicted": 0.7089494376232545,
+          "observed": 0.834208019807755
+        }
+      ],
+      "known": 1224,
+      "review": [
+        {
+          "flagged": 1800,
+          "hits": 482.511663179822,
+          "missed": 0.0
+        },
+        {
+          "flagged": 1800,
+          "hits": 482.511663179822,
+          "missed": 0.0
+        },
+        {
+          "flagged": 1439,
+          "hits": 445.27897364528013,
+          "missed": 37.23268953454194
+        },
+        {
+          "flagged": 1119,
+          "hits": 405.67547495645164,
+          "missed": 76.83618822337039
+        },
+        {
+          "flagged": 910,
+          "hits": 372.8913965713637,
+          "missed": 109.62026660845837
+        },
+        {
+          "flagged": 727,
+          "hits": 327.3702037578682,
+          "missed": 155.1414594219538
+        },
+        {
+          "flagged": 550,
+          "hits": 280.94273814832087,
+          "missed": 201.5689250315012
+        },
+        {
+          "flagged": 384,
+          "hits": 236.4397311199461,
+          "missed": 246.0719320598759
+        },
+        {
+          "flagged": 286,
+          "hits": 199.16950072319992,
+          "missed": 283.3421624566221
+        },
+        {
+          "flagged": 230,
+          "hits": 175.05077808709447,
+          "missed": 307.4608850927275
+        },
+        {
+          "flagged": 202,
+          "hits": 161.96854559713066,
+          "missed": 320.54311758269125
+        },
+        {
+          "flagged": 168,
+          "hits": 143.25593987110108,
+          "missed": 339.2557233087209
+        },
+        {
+          "flagged": 132,
+          "hits": 121.404489349016,
+          "missed": 361.107173830806
+        },
+        {
+          "flagged": 108,
+          "hits": 100.39124438906259,
+          "missed": 382.12041879075946
+        },
+        {
+          "flagged": 95,
+          "hits": 88.28203405529001,
+          "missed": 394.2296291245319
+        },
+        {
+          "flagged": 74,
+          "hits": 65.0721975774092,
+          "missed": 417.43946560241284
+        },
+        {
+          "flagged": 53,
+          "hits": 47.650556960925684,
+          "missed": 434.86110621889634
+        },
+        {
+          "flagged": 27,
+          "hits": 20.289741808711216,
+          "missed": 462.22192137111085
+        },
+        {
+          "flagged": 5,
+          "hits": 5.8253066621471135,
+          "missed": 476.68635651767494
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 482.511663179822
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 482.511663179822
+        }
+      ]
+    },
+    {
+      "month": 12,
+      "brier": 0.15731296000198738,
+      "baseline": 0.20424831581831918,
+      "mean": [
+        0.572623548134701,
+        0.27359635249918873,
+        0.15378009936611023
+      ],
+      "calibration": [
+        {
+          "n": 180,
+          "predicted": 0.09069819370259999,
+          "observed": 0.10998494750229348
+        },
+        {
+          "n": 180,
+          "predicted": 0.10286611894037012,
+          "observed": 0.1229017422106495
+        },
+        {
+          "n": 180,
+          "predicted": 0.12121034826150989,
+          "observed": 0.09575871361271823
+        },
+        {
+          "n": 180,
+          "predicted": 0.15329819141422218,
+          "observed": 0.1699819261773801
+        },
+        {
+          "n": 180,
+          "predicted": 0.19745565364510287,
+          "observed": 0.18288131518811318
+        },
+        {
+          "n": 180,
+          "predicted": 0.24633428660535736,
+          "observed": 0.2517527657626445
+        },
+        {
+          "n": 180,
+          "predicted": 0.2961799770872134,
+          "observed": 0.29160889584892913
+        },
+        {
+          "n": 180,
+          "predicted": 0.34896889705768686,
+          "observed": 0.3087301582395138
+        },
+        {
+          "n": 180,
+          "predicted": 0.4495033070187746,
+          "observed": 0.4394867590625555
+        },
+        {
+          "n": 180,
+          "predicted": 0.7294485512590537,
+          "observed": 0.8700631125763948
+        }
+      ],
+      "known": 1182,
+      "review": [
+        {
+          "flagged": 1800,
+          "hits": 514.7450762363553,
+          "missed": 0.0
+        },
+        {
+          "flagged": 1800,
+          "hits": 514.7450762363553,
+          "missed": 0.0
+        },
+        {
+          "flagged": 1565,
+          "hits": 488.50255920572806,
+          "missed": 26.24251703062732
+        },
+        {
+          "flagged": 1175,
+          "hits": 442.99625764847747,
+          "missed": 71.74881858787786
+        },
+        {
+          "flagged": 973,
+          "hits": 403.7519625057564,
+          "missed": 110.993113730599
+        },
+        {
+          "flagged": 799,
+          "hits": 363.7411840551871,
+          "missed": 151.00389218116825
+        },
+        {
+          "flagged": 614,
+          "hits": 314.1960766878776,
+          "missed": 200.5489995484777
+        },
+        {
+          "flagged": 440,
+          "hits": 262.0908362983999,
+          "missed": 252.65423993795548
+        },
+        {
+          "flagged": 323,
+          "hits": 220.61906503325176,
+          "missed": 294.12601120310353
+        },
+        {
+          "flagged": 257,
+          "hits": 195.52964021883696,
+          "missed": 319.2154360175184
+        },
+        {
+          "flagged": 213,
+          "hits": 179.85553642419762,
+          "missed": 334.88953981215764
+        },
+        {
+          "flagged": 186,
+          "hits": 164.663478415262,
+          "missed": 350.0815978210933
+        },
+        {
+          "flagged": 154,
+          "hits": 143.80008068482755,
+          "missed": 370.94499555152777
+        },
+        {
+          "flagged": 118,
+          "hits": 116.13266375154542,
+          "missed": 398.61241248480985
+        },
+        {
+          "flagged": 101,
+          "hits": 97.19984242023088,
+          "missed": 417.54523381612444
+        },
+        {
+          "flagged": 85,
+          "hits": 78.81771803340027,
+          "missed": 435.9273582029551
+        },
+        {
+          "flagged": 54,
+          "hits": 48.700219744494035,
+          "missed": 466.0448564918613
+        },
+        {
+          "flagged": 35,
+          "hits": 28.616017390178833,
+          "missed": 486.12905884617646
+        },
+        {
+          "flagged": 8,
+          "hits": 8.935132181118924,
+          "missed": 505.80994405523643
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 514.7450762363553
+        },
+        {
+          "flagged": 0,
+          "hits": 0.0,
+          "missed": 514.7450762363553
+        }
+      ]
+    }
+  ],
+  "max_mass_error": 1.1102230246251565e-15,
+  "min_followup_probability": 0.5584267470661664,
+  "oracle_brier": 0.10867189101174597,
+  "naive_brier": 0.09878130659358934,
+  "losses": [
+    0.2084792284333115,
+    0.20105050497499324,
+    0.20069427223082303,
+    0.20032340185319353,
+    0.20017672683980028,
+    0.2000784956491175,
+    0.20001364289664253,
+    0.200127891573984,
+    0.1998787569652873,
+    0.1998982023967876,
+    0.1996828489459603,
+    0.19976797252857487,
+    0.1998168740708511,
+    0.19960251157465644,
+    0.19974092791959663,
+    0.19991473838161933,
+    0.19971010332205602,
+    0.19947142671625268,
+    0.19949840785301357,
+    0.19963959405674217,
+    0.19960935342381902,
+    0.1996026936175876,
+    0.19954778959301397,
+    0.19940699234330536
+  ],
+  "seed": 37,
+  "cutoff": 7,
+  "synthetic": true
+}, el=id=>document.getElementById(id),num=x=>x.toFixed(4),pct=x=>(x*100).toFixed(1)+"%";
+const stat=(label,value)=>'<div><small>'+label+'</small><b class="stat">'+value+'</b></div>';
+el("intro").textContent=(d.synthetic?"Synthetic equipment study. ":"Imported equipment cohort. ")+d.training+" assets for training and "+d.held_out+" from later cohorts for testing. A retirement ends the chance of failure. Lost follow-up leaves the future unknown.";
+el("summary").innerHTML=[["Held-out assets",d.held_out],["Model mean Brier",num(d.brier)],["Baseline mean Brier",num(d.baseline)],["Model minus baseline",num(d.difference)]].map(([k,v])=>"<article>"+stat(k,v)+"</article>").join("");
+el("callout").textContent="The 95% interval for the difference in mean Brier score runs from "+num(d.ci[0])+" to "+num(d.ci[1])+" across "+d.draws+" paired resamples. "+(d.ci[1]<0?"The model had lower error throughout this interval.":d.ci[0]>0?"The baseline had lower error throughout this interval.":"This interval includes zero.");
+el("oracle").textContent=d.synthetic?"The simulator retains unobserved outcomes for this audit only. With full follow-up the model scored "+num(d.oracle_brier)+". Treating early dropouts as event-free scored "+num(d.naive_brier)+". The weighted estimate was "+num(d.brier)+".":"The imported file contains no hidden outcomes. Full follow-up error cannot be computed.";
+el("rows").innerHTML=d.monthly.map(r=>"<tr>"+[r.month,r.known,num(r.brier),num(r.baseline),num(r.brier-r.baseline)].map(v=>"<td>"+v+"</td>").join("")+"</tr>").join("");
+function chart(id,label,xmax,ymax,painter){
+ const x=a=>55+365*a/xmax,y=b=>237-215*b/ymax;
+ let s='<svg role="img" aria-label="'+label+'" viewBox="0 0 450 275">';
+ for(let i=0;i<=4;i++){let yy=y(i*ymax/4),xx=x(i*xmax/4);s+='<path stroke="#dae3e6" d="M55 '+yy+' H420"/><text x="47" text-anchor="end" y="'+(yy+4)+'">'+(i*ymax/4).toFixed(id==="cal"?2:3)+'</text><text y="260" x="'+xx+'" text-anchor="middle">'+Number((i*xmax/4).toFixed(2))+'</text>'}
+ el(id).innerHTML=s+painter(x,y)+"</svg>";
+}
+function paint(){
+ const m=+el("month").value,k=+el("threshold").value,r=d.monthly[m-1],labels=["In service","Failed","Retired"],cls=["ok","fail","retire"];
+ el("when").textContent=m+(m===1?" month":" months");el("pct").textContent=k+"%";
+ el("stack").innerHTML=r.mean.map((v,i)=>'<span class="'+cls[i]+'" style="width:'+v*100+'%"></span>').join("");
+ el("legend").innerHTML=labels.map((l,i)=>'<span><i class="'+cls[i]+'"></i>'+l+' '+pct(r.mean[i])+'</span>').join("");
+ el("support").textContent=r.known+" of "+d.held_out+" outcomes are known through month "+m+". The bar shows mean predicted probabilities.";
+ const info=r.review[k/5];el("review").innerHTML=stat("Flagged assets",info.flagged)+stat("Failures among flagged",info.hits.toFixed(1))+stat("Failures below threshold",info.missed.toFixed(1));
+ const lim=Math.max(.01,...d.monthly.flatMap(a=>[a.brier,a.baseline]))*1.1;
+ chart("trend","Brier score by month",12,lim,(x,y)=>'<path stroke="#496365" stroke-dasharray="4 4" d="M'+x(m)+' 22 V237"/>'+["brier","baseline"].map((key,i)=>'<polyline fill="none" stroke-width="3" stroke="'+(i?"#b95624":"#19548a")+'" points="'+d.monthly.map(a=>x(a.month)+","+y(a[key])).join(" ")+'"/>').join(""));
+ const points=r.calibration.filter(p=>p.observed!==null),bound=Math.max(.1,Math.ceil(Math.max(0,...points.flatMap(a=>[a.predicted,a.observed]))*10)/10);
+ chart("cal","Predicted and weighted observed risk",bound,bound,(x,y)=>'<path stroke="#6d848c" stroke-dasharray="5 4" d="M55 237 L420 22"/>'+points.map(p=>'<circle r="5" fill="#19548a" cx="'+x(p.predicted)+'" cy="'+y(p.observed)+'"><title>'+pct(p.predicted)+' predicted, '+pct(p.observed)+' observed, n='+p.n+'</title></circle>').join(""));
+}
+el("month").oninput=paint;el("threshold").oninput=paint;paint();
+</script></html>
